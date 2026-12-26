@@ -94,13 +94,15 @@ dialog::backdrop{background:#04140fb3}
 .acts{position:sticky;bottom:0;background:var(--sheet);display:grid;gap:9px;padding:16px 16px 22px}.acts p{margin:0;font-size:15px}.acts .warn{color:var(--bad);font-weight:600}
 .plain{background:light-dark(#e6f3ed,#1d352d);border-radius:30px;font-weight:600;min-height:50px}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
-.hide{display:none!important}#pin{display:grid;gap:14px;max-width:340px;margin:12vh auto 0}#pin h1{margin:0}#pinbox{height:68px;border-radius:24px;border:1px solid var(--edge);background:var(--tile);text-align:center;font-size:24px;font-weight:700;letter-spacing:.04em;width:100%;outline-offset:2px}
+.ask{background:var(--tile);border:2px solid var(--go);border-radius:24px;padding:14px 16px;margin:0 0 10px}.ask b{display:block}.ask ul{margin:6px 0 12px;padding:0 0 0 18px}.ask div{display:flex;gap:8px;flex-wrap:wrap}.ask button{border-radius:24px;padding:0 20px;font-weight:700}.ask .go{min-height:46px;font-size:16px;font-weight:800}
+.list{margin:0;padding:14px 18px 14px 34px;background:var(--bub);border-radius:16px;font-size:17px;font-weight:600}
+.hide{display:none!important}#pin{display:grid;gap:14px;max-width:340px;margin:12vh auto 0}#pin h1{margin:0}#pinbox{height:68px;border-radius:24px;border:1px solid var(--edge);background:var(--tile);text-align:center;font-size:32px;font-weight:700;letter-spacing:.18em;width:100%;outline-offset:2px}
 #msg{color:var(--bad);font-weight:600;margin:0;min-height:1.4em}.off{background:var(--tile);border-radius:14px;padding:8px 12px;margin:12px 0 0;font-size:15px}
 </style></head><body>
-<form id="pin" class="wrap hide"><h1>Daily expenses</h1><label for="pinbox">Type your code</label><input id="pinbox" autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="off" maxlength="20" placeholder="abcd-efgh-jkmn"><p id="msg" role="alert"></p><button class="go" id="enter">Open</button></form>
+<form id="pin" class="wrap hide"><h1>Daily expenses</h1><label for="pinbox">Type your 6-digit code</label><input id="pinbox" inputmode="numeric" autocomplete="off" maxlength="40" placeholder="000000"><p id="msg" role="alert"></p><button class="go" id="enter">Open</button></form>
 <p class="wrap" id="wait">Opening...</p>
 <div id="app" class="hide"><div class="wrap"><div class="bar"><span id="sync"></span><button id="me" type="button" aria-label="Sign out"></button></div>
-<h1 id="day"></h1><p class="by" id="due"></p><p class="off hide" id="off"></p><main id="cards"></main></div>
+<h1 id="day"></h1><p class="by" id="due"></p><p class="off hide" id="off"></p><p class="off hide" id="lock">Too many wrong codes were typed today, so 6-digit codes are off until midnight, Tampa time. Personal links still work. If nobody here did that, tell the owner.</p><main id="cards"></main></div>
 <div class="dock"><div><small id="count"></small><b id="total"></b></div><button class="go" id="post" type="button">Post</button></div></div>
 <dialog id="dlg" aria-labelledby="grp"><div class="top"><b id="grp"></b><span id="sub"></span></div><div class="chat" id="chat"></div><div class="acts" id="acts"></div></dialog>
 <script>{
@@ -111,7 +113,7 @@ const URL_='https://script.google.com/macros/s/AKfycbyq7jYTz8yFrWnsIMBmpoX420B9f
 const api=async(action,q)=>{const r=await(await fetch(URL_,{method:'POST',credentials:'omit',body:JSON.stringify({action,...q})})).json();if(!r.ok)throw new Error(r.error);return r};
 const uid=()=>Array.from(crypto.getRandomValues(new Uint32Array(4)),x=>x.toString(36)).join('');
 const mem={get:k=>{try{return localStorage.getItem(k)}catch{return null}},set:(k,v)=>{try{v===null?localStorage.removeItem(k):localStorage.setItem(k,v)}catch{}}};
-let token=mem.get('exp-token'),s=null,v={},fresh=[],req='',sent='',seen='',busy=false,timer=0;
+let token=mem.get('exp-token'),s=null,v={},fresh=[],req='',sent='',seen='',busy=false,timer=0,acc={};
 
 // amounts and message: the server makes the real message with the same words
 const clean=x=>String(x??'').replace(/[$,\s]/g,'');
@@ -123,8 +125,11 @@ const items=()=>s.payers.flatMap(p=>[...s.types.filter(t=>t.p===p).map(t=>({id:t
 const changes=()=>{const now=items(),was=s.base,c=[];
  for(const x of now){const w=was.find(y=>y.id===x.id);if(!w)c.push(`Added: ${x.p}, ${x.n} ${usd(x.a)}`);else if(w.a!==x.a)c.push(`${x.p}, ${x.n}: ${usd(w.a)} is now ${usd(x.a)}`)}
  for(const w of was)if(!now.some(x=>x.id===w.id))c.push(`Removed: ${w.p}, ${w.n} ${usd(w.a)}`);return c};
-const dirty=()=>s.types.some(t=>clean(v[t.id])!==clean(s.amounts[t.id])&&num(v[t.id])!==(s.amounts[t.id]||0))||fresh.some(x=>x.n.trim()||clean(x.a));
+const dirty=()=>s.types.some(t=>clean(v[t.id])!==clean(s.amounts[t.id])&&num(v[t.id])!==(s.amounts[t.id]||0))||pack(fresh)!==pack(s.fresh||[])||Object.keys(acc).length>0;
 const plain=x=>x.toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
+const pack=a=>JSON.stringify(a.filter(x=>x.n.trim()||clean(x.a)).map(x=>[plain(x.n),num(x.a)]).sort());
+const shown=n=>n?n%1?n.toFixed(2):String(n):'';
+const line=x=>x.a?x.n+' '+usd(x.a):'Take out '+x.n;
 const picture=()=>{const a=items(),fix=s.posted,d=s.title.split(',')[0]+' '+s.day.slice(5)+'-'+s.day.slice(0,4);
  return{kind:fix?'correction':'full',day:s.day,by:s.by,payers:s.payers,items:a,was:s.base,caption:`${fix?'Correction':'Expenses'} for ${d}. ${fix?'New total':'Total'} ${usd(sum(a))}.`}};
 const problem=()=>{if(Object.values(v).some(x=>!ok(x))||fresh.some(x=>!ok(x.a)))return'Fix the red box first: numbers only.';if(fresh.some(x=>num(x.a)&&!x.n.trim()))return'Give each new expense a name first.';return''};
@@ -132,12 +137,15 @@ const problem=()=>{if(Object.values(v).some(x=>!ok(x))||fresh.some(x=>!ok(x.a)))
 // screen
 const last=()=>s.posts[s.posts.length-1];
 const lost=()=>!!s.unsure;
-const tot=()=>{const a=items();s.payers.forEach((p,i)=>{const n=sum(a.filter(x=>x.p===p));$('t'+i).textContent=n?usd(n):''});$('total').textContent=usd(sum(a));$('count').textContent=a.length===1?'1 expense':a.length+' expenses';const same=s.posted&&!changes().length;$('post').textContent=lost()&&same?'Post again':same?(s.mode==='off'?'Saved':'Posted'):s.posted?'Post fix':'Post';$('post').disabled=same&&!lost()};
+const waits=()=>(s.asks||[]).filter(r=>!acc[r.id]);
+const tot=()=>{const a=items();s.payers.forEach((p,i)=>{const n=sum(a.filter(x=>x.p===p));$('t'+i).textContent=n?usd(n):''});$('total').textContent=usd(sum(a));$('count').textContent=a.length===1?'1 expense':a.length+' expenses';if(s.partner){const d=dirty();$('post').textContent=!d&&s.asked&&s.asked.status!=='declined'?'Sent':'Send';$('post').disabled=!d;return}const same=s.posted&&!changes().length;$('post').textContent=lost()&&same?'Post again':same?(s.mode==='off'?'Saved':'Posted'):s.posted?'Post fix':'Post';$('post').disabled=same&&!lost()};
 const tile=(id,name,label,val,set,...more)=>{const i=el('input',{id,inputMode:'decimal',placeholder:'0',value:val??'',autocomplete:'off','aria-label':label+' amount'}),t=el('label',{className:'tile',htmlFor:id},name,el('div',{className:'money'},el('i',{textContent:'$'}),i),...more);
  const m=()=>{t.classList.toggle('on',!!num(i.value));t.classList.toggle('err',!ok(i.value))};i.oninput=()=>{if(i.value.includes('$'))i.value=i.value.replace(/\$/g,'');set(i.value);m();tot()};m();return t};
 const say={saved:'Saved. Practice mode, not sent',queued:'Saved, posting...',sending:'Saved, posting...',sent:'Posted',failed:'Saved, not posted. Tap Post again',expired:'Saved, not posted. Tap Post again',unsure:'May not have been posted. Check the group'};
-const status=()=>{const p=lost()?{status:'unsure'}:last();$('sync').textContent=p?`${say[p.status]}${/^(sent|saved)$/.test(p.status)?' '+p.time:''}`:'Not posted yet'};
-const draw=()=>{$('pin').classList.add('hide');$('wait').classList.add('hide');$('app').classList.remove('hide');$('off').classList.toggle('hide',s.mode==='live');$('off').textContent=s.mode==='test'?'Test mode: posts go to the test group, not to finance.':'Practice mode: numbers are saved, but nothing goes to WhatsApp.';
+const other=()=>s.asked&&s.asked.status==='accepted'?s.asked.items.map(x=>({n:x.n,sent:x.a,a:(s.base.find(b=>x.id?b.id===x.id:plain(b.n)===plain(x.n))||{a:0}).a})).filter(x=>x.sent!==x.a):[];
+const told={waiting:'Sent, waiting for finance',accepted:'Finance accepted it',declined:'Finance did not accept it'};
+const status=()=>{if(s.partner){$('sync').textContent=other().length?'Finance changed it':s.asked?told[s.asked.status]:'Nothing sent yet';return}const p=lost()?{status:'unsure'}:last();$('sync').textContent=p?`${say[p.status]}${/^(sent|saved)$/.test(p.status)?' '+p.time:''}`:'Not posted yet'};
+const draw=()=>{$('pin').classList.add('hide');$('wait').classList.add('hide');$('app').classList.remove('hide');$('off').classList.toggle('hide',s.mode==='live'&&!s.partner);$('lock').classList.toggle('hide',!s.codesLocked);$('off').textContent=s.partner?(s.missed?`Finance did not accept what you sent for ${s.missed} in time. Tell them. `:'')+(s.asked&&s.asked.status==='declined'?`Not accepted: ${s.asked.items.map(line).join(', ')}. Ask finance why.`:other().length?`Finance changed it: ${other().map(x=>`${x.n} is ${usd(x.a)}, you sent ${usd(x.sent)}`).join('. ')}.`:'These are only your expenses. Finance checks them before they are posted.'):s.mode==='test'?'Test mode: posts go to the test group, not to finance.':'Practice mode: numbers are saved, but nothing goes to WhatsApp.';
  $('day').textContent=s.title;$('due').textContent=`Tap a box and type the amount. Open until 7 AM ${s.until}, Tampa time.`;status();
  $('me').replaceChildren(el('i',{className:'av',style:'font-style:normal',textContent:s.by.split(' ').map(x=>x[0]).join('')}),s.by);
  $('cards').replaceChildren(...s.payers.map((p,pi)=>{const g=el('div',{className:'grid'});
@@ -146,12 +154,28 @@ const draw=()=>{$('pin').classList.add('hide');$('wait').classList.add('hide');$
    const r=el('button',{type:'button',className:'x',textContent:'\u00d7','aria-label':'Remove this new expense'});r.onclick=e=>{e.preventDefault();fresh=fresh.filter(y=>y!==x);draw()};
    g.append(tile(x.id,w,p+' new expense',x.a,y=>x.a=y,r))});
   const add=el('button',{type:'button',className:'plus',textContent:'+ New expense','aria-label':'New expense for '+p});add.onclick=()=>{const id='n'+uid();fresh.push({id,p,n:'',a:''});draw();$(id+'w').focus()};g.append(add);
-  return el('section',{},el('h2',{},el('span',{className:'av',textContent:p[0]}),p,el('b',{id:'t'+pi})),g)}));tot()};
+  return el('section',{},el('h2',{},el('span',{className:'av',textContent:p[0]}),p,el('b',{id:'t'+pi})),el('div',{id:'k'+pi}),g)}));asks();tot()};
+// what partners sent: Accept puts their numbers in the boxes, and the next Post makes it final
+const asks=()=>s.payers.forEach((p,i)=>$('k'+i).replaceChildren(...(s.asks||[]).filter(r=>r.p===p).map(r=>{const on=acc[r.id],box=x=>s.types.find(t=>t.p===p&&(x.id?t.id===x.id:plain(t.n)===plain(x.n)));
+ return el('div',{className:'ask',role:'group','aria-label':p+' sent expenses'},el('b',{textContent:on?`${p}'s expenses are in the boxes. Tap Post to finish.`:`${p} sent this at ${r.time}`}),
+  el('ul',{},...r.items.map(x=>{const t=box(x),h=t?num(v[t.id]):0;return el('li',{textContent:line(x)+(!on&&x.a&&h?h===x.a?' (already in the box)':` (the box says ${usd(h)})`:'')})})),
+  el('div',{},...(on?[btn('Undo','plain',()=>{for(const u of on)u(true);delete acc[r.id];draw()})]:[btn('Accept','go',()=>accept(r,box)),btn('Do not accept','plain',()=>refuse(r))])))})));
+const accept=(r,box)=>{if(busy)return;const old=[];   // how to undo each box: back to what was typed here, or to what is saved by then
+ for(const x of r.items){const t=box(x),f=fresh.find(f=>f.p===r.p&&plain(f.n)===plain(x.n)),a=x.a?String(x.a):'',
+  late=(all,w)=>{const t=box(x);if(t&&(all||v[t.id]===a))v[t.id]=w??shown(s.amounts[t.id])};   // someone else saved this new expense meanwhile, so it has its own box now
+  if(t){const w=v[t.id],own=num(w)!==(s.amounts[t.id]||0);v[t.id]=a;old.push(all=>{if(all||v[t.id]===a)v[t.id]=own?w:shown(s.amounts[t.id])})}else if(f){const w=f.a;f.a=a;old.push(all=>{if(!fresh.includes(f))late(all,w);else if(all||f.a===a)f.a=w})}else if(x.a){const y={id:'n'+uid(),p:r.p,n:x.n,a};fresh.push(y);old.push(all=>{if(!fresh.includes(y))late(all);else if(all||y.a===a)fresh=fresh.filter(z=>z!==y)})}}
+ acc[r.id]=old;draw()};
+// accepted here, but the partner changed it or someone else answered it before Post: take its numbers out of the boxes again
+const stale=list=>{let n=0;for(const k in acc)if(!(list||[]).some(r=>r.id===k)){for(const u of acc[k])u();delete acc[k];n++}return n};
+const refuse=r=>{$('dlg').dataset.v='ask';$('grp').textContent=`Do not accept ${r.p}'s expenses?`;$('sub').textContent=`${r.p} sees that finance did not accept them`;$('chat').replaceChildren(el('ul',{className:'list'},...r.items.map(x=>el('li',{textContent:line(x)}))));
+ const go=btn('Do not accept','go',async()=>{if(busy)return;busy=true;go.disabled=true;try{const q=await api('decline',{token,id:r.id});if(q.login)return out();if(q.error)return $('acts').prepend(note(q.error));stale(q.state.asks);s.asks=q.state.asks;draw();$('dlg').close()}catch{$('acts').prepend(note('No answer. Check your internet and tap again.'))}finally{busy=false;go.disabled=false}});
+ $('acts').replaceChildren(go,btn('Go back','plain',()=>$('dlg').close()));$('dlg').showModal()};
 // keep=true: someone else saved first, so show their numbers but keep what was typed here
-const take=(st,keep)=>{const mine={};if(keep&&s&&s.day===st.day)for(const k in v)if(num(v[k])!==(s.amounts[k]||0))mine[k]=v[k];
- if(!keep||!s||s.day!==st.day)fresh=[];s=st;v={};for(const k in s.amounts)v[k]=s.amounts[k]%1?s.amounts[k].toFixed(2):String(s.amounts[k]);Object.assign(v,mine);
+const take=(st,keep)=>{if(keep&&s&&s.day===st.day)stale(st.asks);const mine={};if(keep&&s&&s.day===st.day)for(const k in v)if(num(v[k])!==(s.amounts[k]||0))mine[k]=v[k];
+ if(!keep||!s||s.day!==st.day){fresh=[];acc={}}s=st;v={};for(const k in s.amounts)v[k]=shown(s.amounts[k]);Object.assign(v,mine);
  // a new expense that is saved by now gets its own box; what was typed here goes in that box
  fresh=fresh.filter(x=>{const t=s.types.find(t=>t.p===x.p&&plain(t.n)===plain(x.n));if(!t)return true;if(clean(x.a))v[t.id]=x.a;return false});
+ for(const x of s.fresh||[])if(!fresh.some(f=>plain(f.n)===plain(x.n)))fresh.push({id:'n'+uid(),p:x.p,n:x.n,a:String(x.a)});
  sent='';seen='';draw();watch()};
 const ask=m=>{s=null;clearTimeout(timer);if($('dlg').open)$('dlg').close();$('wait').classList.add('hide');$('app').classList.add('hide');$('pin').classList.remove('hide');$('msg').textContent=m||'';$('pinbox').value='';$('pinbox').focus()};
 const out=m=>{token=null;mem.set('exp-token',null);ask(m)};
@@ -165,26 +189,38 @@ const note=t=>el('p',{className:'warn',role:'alert',textContent:t});
 const again=()=>{const mine=[s.posted,s.base],pick=x=>{seen=x;[s.posted,s.base]=x==='there'?mine:[!!s.before,s.before||[]];if(x==='there'&&!changes().length)send();else show()};
  $('dlg').dataset.v='ask';$('grp').textContent='Is it in the WhatsApp group?';$('sub').textContent='Look in the group first, so it is not posted twice';$('chat').replaceChildren(bubble(s.unsure));
  $('acts').replaceChildren(btn('It is not there. Post again','go',()=>pick('missing')),btn('It is there','plain',()=>pick('there')));$('dlg').onclose=()=>{$('dlg').onclose=null;if(s&&seen){seen='';[s.posted,s.base]=mine;tot()}};$('dlg').showModal()};
-const show=err=>{$('dlg').dataset.v='ask';const b=problem();$('grp').textContent=s.mode==='live'?'Post to the Expenses group?':s.mode==='test'?'Post to the test group?':'Save this day?';$('sub').textContent=s.mode!=='off'?'This is the message the group gets':'Practice mode: this message is not sent';$('chat').replaceChildren(bubble(picture()));
+const show=err=>{$('dlg').dataset.v='ask';if(s.partner)return offer(err);const b=problem();$('grp').textContent=s.mode==='live'?'Post to the Expenses group?':s.mode==='test'?'Post to the test group?':'Save this day?';$('sub').textContent=s.mode!=='off'?'This is the message the group gets':'Practice mode: this message is not sent';$('chat').replaceChildren(bubble(picture()));
  const go=btn(s.mode!=='off'?'Yes, post it':'Yes, save it','go',()=>send());go.disabled=!!b;
+ const w=[...new Set(waits().map(r=>r.p))].join(' and ');$('acts').replaceChildren(...(err||b?[note(err||b)]:[]),...(w?[note(`What ${w} sent is still waiting and is not in this post.`)]:[]),go,btn('Go back','plain',()=>$('dlg').close()));if(!$('dlg').open)$('dlg').showModal()};
+// a partner sees a short list of what they changed, not the group's message
+const offer=err=>{const b=problem(),c=changes().map(x=>x.replace(s.by+', ',''));$('grp').textContent='Send to finance?';$('sub').textContent='Finance checks it, then it goes in the post of the day';
+ $('chat').replaceChildren(el('ul',{className:'list'},...(c.length?c:['Take back what you sent']).map(x=>el('li',{textContent:x}))));const go=btn('Yes, send it','go',()=>send());go.disabled=!!b;
  $('acts').replaceChildren(...(err||b?[note(err||b)]:[]),go,btn('Go back','plain',()=>$('dlg').close()));if(!$('dlg').open)$('dlg').showModal()};
 const send=async()=>{if(busy)return;busy=true;$('acts').querySelectorAll('button').forEach(b=>b.disabled=true);($('acts').querySelector('.go')||{}).textContent='Saving...';
- const q={day:s.day,rev:s.rev,amounts:v,fresh:fresh.map(x=>({p:x.p,n:x.n,a:x.a})),group:seen};
+ const q={day:s.day,rev:s.rev,amounts:v,fresh:fresh.map(x=>({p:x.p,n:x.n,a:x.a})),group:seen,accept:Object.keys(acc)};
  // the same tap again keeps its id, so it can't save twice; any change is a new tap
  const now=JSON.stringify(q);if(now!==sent){sent=now;req=uid()}q.req=req;
  try{const r=await api('submit',{token,day:q});
   if(r.login)return out('Type your code again. The last change was not saved.');
-  if(r.error){sent='';if(r.state){take(r.state,true);$('grp').textContent='Not posted';$('sub').textContent='';$('chat').replaceChildren();$('acts').replaceChildren(note(r.error),btn('OK','go',()=>$('dlg').close()))}else show(r.error);return}
+  if(r.error){sent='';if(r.state){take(r.state,true);$('grp').textContent=s.partner?'Not sent':'Not posted';$('sub').textContent='';$('chat').replaceChildren();$('acts').replaceChildren(note(r.error),btn('OK','go',()=>$('dlg').close()))}else show(r.error);return}
   take(r.state);done()
  }catch(e){show('No answer. Check your internet and tap again. It will not post twice.')}finally{busy=false}};
-const done=()=>{$('dlg').dataset.v='done';const p=last();$('grp').textContent=say[lost()?'unsure':p.status];$('sub').textContent='Your numbers are saved';$('acts').replaceChildren(btn('Done','go',()=>$('dlg').close()))};
+const done=()=>{$('dlg').dataset.v='done';const p=last();$('grp').textContent=s.partner?(s.asked?told[s.asked.status]:'Taken back'):say[lost()?'unsure':p.status];$('sub').textContent=s.partner?'You can still change it until 7 AM':'Your numbers are saved';$('acts').replaceChildren(btn('Done','go',()=>$('dlg').close()))};
 
 $('post').onclick=()=>lost()?again():show();
 $('me').onclick=()=>{$('dlg').dataset.v='ask';$('grp').textContent='Sign out?';$('sub').textContent=dirty()?'What you typed is not posted yet and will be lost.':'You will need your code next time.';$('chat').replaceChildren();$('acts').replaceChildren(btn('Sign out','go',()=>out()),btn('Go back','plain',()=>$('dlg').close()));$('dlg').showModal()};
 $('cards').onkeydown=e=>{if(e.key==='Enter'&&e.target.matches('input')){e.preventDefault();const a=[...document.querySelectorAll('#cards input')],n=a[a.indexOf(e.target)+1];(n||$('post')).focus()}};
-$('pin').onsubmit=async e=>{e.preventDefault();if(busy)return;busy=true;$('enter').disabled=true;$('msg').textContent='';
- try{const r=await api('login',{code:$('pinbox').value});if(r.error)$('msg').textContent=r.error;else{token=r.token;mem.set('exp-token',token);take(r.state)}}catch{$('msg').textContent='No answer. Check your internet and try again.'}finally{busy=false;$('enter').disabled=false}};
+const enter=async code=>{if(busy)return;busy=true;$('enter').disabled=true;$('enter').textContent='Opening...';$('msg').textContent='';
+ try{const r=await api('login',{code});if(r.error){$('msg').textContent=r.error;$('pinbox').select()}else{token=r.token;mem.set('exp-token',token);take(r.state)}}catch{$('msg').textContent='No answer. Check your internet and try again.'}finally{busy=false;$('enter').disabled=false;$('enter').textContent='Open'}};
+$('pin').onsubmit=e=>{e.preventDefault();enter($('pinbox').value)};
+$('pinbox').oninput=()=>{if(/^\d{6}$/.test($('pinbox').value))enter($('pinbox').value)};
 // a page left open since yesterday: show today, but never throw away typed numbers
-document.addEventListener('visibilitychange',async()=>{if(document.hidden||!s||busy||dirty()||$('dlg').open)return;try{const r=await api('load',{token});if(r.login)out();else if(s&&!busy&&!dirty()&&!$('dlg').open)take(r.state)}catch{}});
-(async()=>{if(!token)return ask();try{const r=await api('load',{token});r.login?out():take(r.state)}catch{$('wait').textContent='No answer. Check your internet and open the page again.'}})();
+// and show what partners just sent, also on a laptop where the page stays open
+const typing=()=>document.activeElement&&document.activeElement.matches('#cards input');
+const look=async()=>{if(document.hidden||!s||busy||$('dlg').open)return;try{const r=await api('load',{token});if(!s||busy||$('dlg').open)return;if(r.login)return out();const n=r.state.day===s.day&&r.state.asks?stale(r.state.asks):0;if(!dirty()&&!typing())take(r.state);else if(r.state.day===s.day&&r.state.asks){s.asks=r.state.asks;if(!n)return asks();const i=document.activeElement.id;draw();if(i&&$(i))$(i).focus()}}catch{}};
+document.addEventListener('visibilitychange',look);setInterval(look,3e5);
+(async()=>{
+ // a personal link signs in by itself; the key is taken out of the address right away
+ const key=location.hash.slice(1);if(key){history.replaceState(null,'',location.pathname);ask();return enter(key)}
+ if(!token)return ask();try{const r=await api('load',{token});r.login?out():take(r.state)}catch{$('wait').textContent='No answer. Check your internet and open the page again.'}})();
 }</script></body></html>
